@@ -1,0 +1,69 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: fpl_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fpl_user
+      POSTGRES_PASSWORD: fpl_password
+      POSTGRES_DB: fpl_analyst
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fpl_user -d fpl_analyst"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fpl_api
+    restart: unless-stopped
+    command: ["uv", "run", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://fpl_user:fpl_password@db:5432/fpl_analyst
+      FPL_BASE_URL: https://fantasy.premierleague.com/api
+      CACHE_DIR: /app/cache
+      CACHE_TTL_SECONDS: 3600
+      MODEL_DIR: /app/saved_models
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+    volumes:
+      - cache_data:/app/cache
+      - model_data:/app/saved_models
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fpl_dashboard
+    restart: unless-stopped
+    command: ["uv", "run", "streamlit", "run", "app/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    depends_on:
+      - api
+    environment:
+      API_BASE_URL: http://api:8000/api/v1
+      DATABASE_URL: postgresql://fpl_user:fpl_password@db:5432/fpl_analyst
+      CACHE_DIR: /app/cache
+      MODEL_DIR: /app/saved_models
+      LOG_LEVEL: INFO
+    ports:
+      - "8501:8501"
+    volumes:
+      - cache_data:/app/cache
+      - model_data:/app/saved_models
+
+volumes:
+  pgdata:
+  cache_data:
+  model_data:
